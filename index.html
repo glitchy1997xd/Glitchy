@@ -1,0 +1,1009 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Four Halls 3D - FNaF Fan Game</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #000;
+    color: #fff;
+    font-family: 'Courier New', monospace;
+    overflow: hidden;
+    height: 100vh;
+    user-select: none;
+  }
+  #game {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+  }
+  canvas { display: block; }
+  #ui {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    pointer-events: none;
+    font-size: 18px;
+  }
+  .hud {
+    position: absolute;
+    padding: 8px 14px;
+    background: rgba(0,0,0,0.6);
+    border: 1px solid #444;
+  }
+  #time { top: 10px; right: 10px; font-size: 28px; color: #ddd; }
+  #night { top: 45px; right: 10px; color: #aaa; font-size: 14px; }
+  #power { bottom: 10px; left: 10px; }
+  #usage { bottom: 10px; left: 200px; color: #8f8; }
+  #viewInd { top: 10px; left: 10px; color: #ff8; font-size: 14px; }
+  #hint { bottom: 10px; right: 10px; color: #888; font-size: 12px; }
+  #camBtn {
+    position: absolute;
+    bottom: 50px; left: 50%;
+    transform: translateX(-50%);
+    padding: 10px 24px;
+    background: #222;
+    border: 2px solid #555;
+    color: #ccc;
+    pointer-events: all;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  #camBtn:hover { background: #333; color: #fff; }
+  #overlay {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    background: rgba(0,0,0,0.95);
+    z-index: 10;
+    text-align: center;
+  }
+  #overlay h1 { font-size: 48px; margin-bottom: 20px; color: #c00; text-shadow: 0 0 20px #900; }
+  #overlay p { font-size: 16px; margin: 6px 0; color: #bbb; max-width: 600px; }
+  #overlay button {
+    margin-top: 30px;
+    padding: 14px 40px;
+    background: #111;
+    border: 2px solid #c00;
+    color: #fff;
+    font-family: inherit;
+    font-size: 18px;
+    cursor: pointer;
+  }
+  #overlay button:hover { background: #c00; }
+  .hidden { display: none !important; }
+  #camOverlay {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    background: #000;
+    z-index: 5;
+    display: none;
+  }
+  #camCanvas { width: 100%; height: 100%; }
+  #jumpscare {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    background: #000;
+    z-index: 20;
+    display: none;
+  }
+</style>
+</head>
+<body>
+<div id="game">
+  <div id="ui">
+    <div class="hud" id="time">12 AM</div>
+    <div class="hud" id="night">Night 1</div>
+    <div class="hud" id="viewInd">VIEW: SOUTH</div>
+    <div class="hud" id="power">Power: 100%</div>
+    <div class="hud" id="usage">Usage: ▮</div>
+    <div class="hud" id="hint">Move mouse to aim flashlight • Hover left/right edges to rotate 90° • [C] Camera</div>
+    <button id="camBtn">CAMERAS [C]</button>
+  </div>
+  <div id="overlay">
+    <h1>FOUR HALLS 3D</h1>
+    <p>You are the night guard at an abandoned facility.</p>
+    <p>Four hallways surround your office. Something is moving in the dark.</p>
+    <p>• Move your <b>mouse</b> to aim the <b>flashlight</b></p>
+    <p>• Hover the <b>left/right edges</b> of the screen to rotate your view 90°</p>
+    <p>• Press <b>C</b> or click the button to check the <b>cameras</b></p>
+    <p>• Survive until <b>6 AM</b>. Don't let them reach you.</p>
+    <button id="startBtn">BEGIN NIGHT</button>
+  </div>
+  <div id="camOverlay">
+    <canvas id="camCanvas"></canvas>
+  </div>
+  <canvas id="jumpscare"></canvas>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(() => {
+  const gameEl = document.getElementById('game');
+  const overlay = document.getElementById('overlay');
+  const startBtn = document.getElementById('startBtn');
+  const camBtn = document.getElementById('camBtn');
+  const timeEl = document.getElementById('time');
+  const powerEl = document.getElementById('power');
+  const usageEl = document.getElementById('usage');
+  const viewIndEl = document.getElementById('viewInd');
+  const camOverlay = document.getElementById('camOverlay');
+  const camCanvas = document.getElementById('camCanvas');
+  const camCtx = camCanvas.getContext('2d');
+  const jumpCanvas = document.getElementById('jumpscare');
+  const jctx = jumpCanvas.getContext('2d');
+
+  // ---------- THREE.JS SETUP ----------
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x000000);
+  scene.fog = new THREE.Fog(0x000000, 5, 25);
+
+  const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 100);
+  camera.position.set(0, 1.6, -2.5); // Player standing in front of desk
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  gameEl.insertBefore(renderer.domElement, gameEl.firstChild);
+
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    jumpCanvas.width = window.innerWidth;
+    jumpCanvas.height = window.innerHeight;
+    camCanvas.width = window.innerWidth;
+    camCanvas.height = window.innerHeight;
+  });
+  jumpCanvas.width = window.innerWidth;
+  jumpCanvas.height = window.innerHeight;
+  camCanvas.width = window.innerWidth;
+  camCanvas.height = window.innerHeight;
+
+  // ---------- CAMERA RIG ----------
+  const cameraRig = new THREE.Object3D();
+  cameraRig.add(camera);
+  scene.add(cameraRig);
+
+  // ---------- LIGHTING ----------
+  const ambient = new THREE.AmbientLight(0x222233, 0.15);
+  scene.add(ambient);
+
+  // Enhanced realistic flashlight
+  const flashlight = new THREE.SpotLight(0xffe4b5, 3.5, 25, Math.PI / 6, 0.5, 2);
+  flashlight.position.set(0, 0, 0);
+  flashlight.castShadow = true;
+  flashlight.shadow.mapSize.set(2048, 2048);
+  flashlight.shadow.camera.near = 0.5;
+  flashlight.shadow.camera.far = 25;
+  camera.add(flashlight);
+  const flashlightTarget = new THREE.Object3D();
+  flashlightTarget.position.set(0, 0, -1);
+  camera.add(flashlightTarget);
+  flashlight.target = flashlightTarget;
+
+  // Volumetric light cone (visual effect)
+  const coneGeometry = new THREE.ConeGeometry(0.15, 1.5, 32, 1, true);
+  const coneMaterial = new THREE.MeshBasicMaterial({
+    color: 0xffe4b5,
+    transparent: true,
+    opacity: 0.08,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const lightCone = new THREE.Mesh(coneGeometry, coneMaterial);
+  lightCone.position.set(0, 0, -0.75);
+  lightCone.rotation.x = Math.PI / 2;
+  camera.add(lightCone);
+
+  // Secondary volumetric cone for depth
+  const coneGeometry2 = new THREE.ConeGeometry(0.25, 2.5, 32, 1, true);
+  const coneMaterial2 = new THREE.MeshBasicMaterial({
+    color: 0xffe4b5,
+    transparent: true,
+    opacity: 0.04,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const lightCone2 = new THREE.Mesh(coneGeometry2, coneMaterial2);
+  lightCone2.position.set(0, 0, -1.25);
+  lightCone2.rotation.x = Math.PI / 2;
+  camera.add(lightCone2);
+
+  const indicatorLight = new THREE.PointLight(0xff2222, 0.3, 3);
+  indicatorLight.position.set(1.5, 1.8, -1);
+  scene.add(indicatorLight);
+
+  // ---------- MATERIALS ----------
+  const matFloor = new THREE.MeshStandardMaterial({ color: 0x2a2018, roughness: 0.9 });
+  const matCeiling = new THREE.MeshStandardMaterial({ color: 0x1a1410, roughness: 0.95 });
+  const matWall = new THREE.MeshStandardMaterial({ color: 0x3a2a1a, roughness: 0.85 });
+  const matWallDark = new THREE.MeshStandardMaterial({ color: 0x1a1008, roughness: 0.95 });
+  const matHallFloor = new THREE.MeshStandardMaterial({ color: 0x1a1410, roughness: 0.95 });
+  const matHallWall = new THREE.MeshStandardMaterial({ color: 0x2a1a10, roughness: 0.9 });
+  const matDesk = new THREE.MeshStandardMaterial({ color: 0x4a3018, roughness: 0.7 });
+  const matFan = new THREE.MeshStandardMaterial({ color: 0x888888, roughness: 0.5, metalness: 0.6 });
+  const matPoster = new THREE.MeshStandardMaterial({ color: 0x8b2020, roughness: 0.8 });
+
+  // ---------- OFFICE ROOM ----------
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), matFloor);
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  scene.add(floor);
+
+  const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(12, 12), matCeiling);
+  ceiling.rotation.x = Math.PI / 2;
+  ceiling.position.y = 3;
+  scene.add(ceiling);
+
+  // 4 WALLS WITH DOORWAYS
+  const doorWidth = 1.6;
+  const doorHeight = 2.6;
+  const roomSize = 12;
+  const halfRoom = roomSize / 2;
+
+  const walls = [
+    { pos: [0, 1.5, -halfRoom], rot: 0, name: 'SOUTH' },
+    { pos: [0, 1.5, halfRoom], rot: Math.PI, name: 'NORTH' },
+    { pos: [halfRoom, 1.5, 0], rot: -Math.PI/2, name: 'EAST' },
+    { pos: [-halfRoom, 1.5, 0], rot: Math.PI/2, name: 'WEST' }
+  ];
+
+  for (const wall of walls) {
+    const topStrip = new THREE.Mesh(new THREE.PlaneGeometry(roomSize, 3 - doorHeight), matWall);
+    topStrip.position.set(wall.pos[0], doorHeight + (3 - doorHeight)/2, wall.pos[2]);
+    topStrip.rotation.y = wall.rot;
+    scene.add(topStrip);
+
+    const leftWidth = (roomSize - doorWidth) / 2;
+    const leftStrip = new THREE.Mesh(new THREE.PlaneGeometry(leftWidth, doorHeight), matWall);
+    const leftOffset = -doorWidth/2 - leftWidth/2;
+    if (wall.rot === 0 || wall.rot === Math.PI) {
+      leftStrip.position.set(wall.pos[0] + leftOffset * Math.cos(wall.rot), doorHeight/2, wall.pos[2]);
+    } else {
+      leftStrip.position.set(wall.pos[0], doorHeight/2, wall.pos[2] + leftOffset * Math.sin(wall.rot));
+    }
+    leftStrip.rotation.y = wall.rot;
+    scene.add(leftStrip);
+
+    const rightStrip = new THREE.Mesh(new THREE.PlaneGeometry(leftWidth, doorHeight), matWall);
+    const rightOffset = doorWidth/2 + leftWidth/2;
+    if (wall.rot === 0 || wall.rot === Math.PI) {
+      rightStrip.position.set(wall.pos[0] + rightOffset * Math.cos(wall.rot), doorHeight/2, wall.pos[2]);
+    } else {
+      rightStrip.position.set(wall.pos[0], doorHeight/2, wall.pos[2] + rightOffset * Math.sin(wall.rot));
+    }
+    rightStrip.rotation.y = wall.rot;
+    scene.add(rightStrip);
+
+    const frameMat = matWallDark;
+    if (wall.rot === 0 || wall.rot === Math.PI) {
+      const lf = new THREE.Mesh(new THREE.BoxGeometry(0.08, doorHeight, 0.15), frameMat);
+      lf.position.set(wall.pos[0] - doorWidth/2, doorHeight/2, wall.pos[2]);
+      scene.add(lf);
+      const rf = new THREE.Mesh(new THREE.BoxGeometry(0.08, doorHeight, 0.15), frameMat);
+      rf.position.set(wall.pos[0] + doorWidth/2, doorHeight/2, wall.pos[2]);
+      scene.add(rf);
+      const tf = new THREE.Mesh(new THREE.BoxGeometry(doorWidth + 0.16, 0.08, 0.15), frameMat);
+      tf.position.set(wall.pos[0], doorHeight, wall.pos[2]);
+      scene.add(tf);
+    } else {
+      const lf = new THREE.Mesh(new THREE.BoxGeometry(0.15, doorHeight, 0.08), frameMat);
+      lf.position.set(wall.pos[0], doorHeight/2, wall.pos[2] - doorWidth/2);
+      scene.add(lf);
+      const rf = new THREE.Mesh(new THREE.BoxGeometry(0.15, doorHeight, 0.08), frameMat);
+      rf.position.set(wall.pos[0], doorHeight/2, wall.pos[2] + doorWidth/2);
+      scene.add(rf);
+      const tf = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.08, doorWidth + 0.16), frameMat);
+      tf.position.set(wall.pos[0], doorHeight, wall.pos[2]);
+      scene.add(tf);
+    }
+  }
+
+  // ---------- HALLWAYS ----------
+  const hallLength = 12;
+  const hallWidth = doorWidth;
+  const hallHeight = doorHeight;
+  const hallways = [];
+  const hallNames = ['SOUTH HALL', 'NORTH HALL', 'EAST HALL', 'WEST HALL'];
+
+  for (let i = 0; i < 4; i++) {
+    const wall = walls[i];
+    const group = new THREE.Group();
+    
+    let hx = 0, hz = 0, hRot = 0;
+    if (i === 0) { hx = 0; hz = -halfRoom; hRot = 0; }
+    else if (i === 1) { hx = 0; hz = halfRoom; hRot = Math.PI; }
+    else if (i === 2) { hx = halfRoom; hz = 0; hRot = -Math.PI/2; }
+    else { hx = -halfRoom; hz = 0; hRot = Math.PI/2; }
+
+    group.position.set(hx, 0, hz);
+    group.rotation.y = hRot;
+
+    const hf = new THREE.Mesh(new THREE.PlaneGeometry(hallWidth, hallLength), matHallFloor);
+    hf.rotation.x = -Math.PI / 2;
+    hf.position.set(0, 0.001, -hallLength/2);
+    hf.receiveShadow = true;
+    group.add(hf);
+
+    const hc = new THREE.Mesh(new THREE.PlaneGeometry(hallWidth, hallLength), matHallWall);
+    hc.rotation.x = Math.PI / 2;
+    hc.position.set(0, hallHeight, -hallLength/2);
+    group.add(hc);
+
+    const hl = new THREE.Mesh(new THREE.PlaneGeometry(hallLength, hallHeight), matHallWall);
+    hl.rotation.y = Math.PI / 2;
+    hl.position.set(-hallWidth/2, hallHeight/2, -hallLength/2);
+    group.add(hl);
+
+    const hr = new THREE.Mesh(new THREE.PlaneGeometry(hallLength, hallHeight), matHallWall);
+    hr.rotation.y = -Math.PI / 2;
+    hr.position.set(hallWidth/2, hallHeight/2, -hallLength/2);
+    group.add(hr);
+
+    const he = new THREE.Mesh(new THREE.PlaneGeometry(hallWidth, hallHeight), matWallDark);
+    he.rotation.y = Math.PI;
+    he.position.set(0, hallHeight/2, -hallLength);
+    group.add(he);
+
+    scene.add(group);
+    hallways.push({ group, name: hallNames[i], wallIdx: i });
+  }
+
+  // ---------- DESK (CENTERED) ----------
+  const desk = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.1, 0.9), matDesk);
+  desk.position.set(0, 0.85, 0);
+  desk.castShadow = true;
+  desk.receiveShadow = true;
+  scene.add(desk);
+
+  for (const [x, z] of [[-1.1, -0.4], [1.1, -0.4], [-1.1, 0.4], [1.1, 0.4]]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.85, 0.08), matDesk);
+    leg.position.set(x, 0.425, z);
+    scene.add(leg);
+  }
+
+  const monitor = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.4, 0.05), new THREE.MeshStandardMaterial({ color: 0x111111, emissive: 0x001a00, emissiveIntensity: 0.3 }));
+  monitor.position.set(-0.5, 1.15, 0);
+  scene.add(monitor);
+
+  const fanGroup = new THREE.Group();
+  fanGroup.position.set(0.7, 1.05, 0);
+  const fanBase = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.15), matFan);
+  fanGroup.add(fanBase);
+  const fanBlades = new THREE.Group();
+  fanBlades.position.y = 0.15;
+  const bladeMesh = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.03, 8, 3), matFan);
+  fanBlades.add(bladeMesh);
+  fanGroup.add(fanBlades);
+  scene.add(fanGroup);
+
+  // ---------- ANIMATRONICS ----------
+  function createAnimatronic(color, eyeColor, name) {
+    const g = new THREE.Group();
+    const bodyMat = new THREE.MeshStandardMaterial({ color, roughness: 0.7 });
+    const eyeMat = new THREE.MeshStandardMaterial({ color: eyeColor, emissive: eyeColor, emissiveIntensity: 1.5 });
+    const toothMat = new THREE.MeshStandardMaterial({ color: 0xeeeeee, roughness: 0.5 });
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.6, 1.0, 0.4), bodyMat);
+    body.position.y = 0.9;
+    body.castShadow = true;
+    g.add(body);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12), bodyMat);
+    head.position.y = 1.7;
+    head.castShadow = true;
+    g.add(head);
+
+    const eyeGeom = new THREE.SphereGeometry(0.05, 8, 6);
+    const eyeL = new THREE.Mesh(eyeGeom, eyeMat);
+    eyeL.position.set(-0.1, 1.75, 0.25);
+    g.add(eyeL);
+    const eyeR = new THREE.Mesh(eyeGeom, eyeMat);
+    eyeR.position.set(0.1, 1.75, 0.25);
+    g.add(eyeR);
+
+    const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.08, 0.05), new THREE.MeshStandardMaterial({ color: 0x000000 }));
+    mouth.position.set(0, 1.55, 0.28);
+    g.add(mouth);
+
+    for (let i = 0; i < 5; i++) {
+      const t = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.04, 0.03), toothMat);
+      t.position.set(-0.1 + i * 0.05, 1.55, 0.3);
+      g.add(t);
+    }
+
+    const armGeom = new THREE.BoxGeometry(0.15, 0.7, 0.15);
+    const armL = new THREE.Mesh(armGeom, bodyMat);
+    armL.position.set(-0.4, 0.95, 0);
+    armL.castShadow = true;
+    g.add(armL);
+    const armR = new THREE.Mesh(armGeom, bodyMat);
+    armR.position.set(0.4, 0.95, 0);
+    armR.castShadow = true;
+    g.add(armR);
+
+    const legGeom = new THREE.BoxGeometry(0.18, 0.6, 0.18);
+    const legL = new THREE.Mesh(legGeom, bodyMat);
+    legL.position.set(-0.15, 0.3, 0);
+    legL.castShadow = true;
+    g.add(legL);
+    const legR = new THREE.Mesh(legGeom, bodyMat);
+    legR.position.set(0.15, 0.3, 0);
+    legR.castShadow = true;
+    g.add(legR);
+
+    g.name = name;
+    g.visible = false;
+    scene.add(g);
+    return g;
+  }
+
+  const animatronics = [
+    {
+      name: 'BONY', mesh: createAnimatronic(0x8b4513, 0xffff33, 'BONY'),
+      aggression: 3, location: 'CAM 1A', pathIdx: 0, atDoor: false, doorHall: -1, moveTimer: 0,
+      path: ['CAM 1A', 'CAM 1B', 'CAM 2A', 'CAM 2B', 0],
+    },
+    {
+      name: 'RUSTY', mesh: createAnimatronic(0x556b2f, 0xff8800, 'RUSTY'),
+      aggression: 2, location: 'CAM 1A', pathIdx: 0, atDoor: false, doorHall: -1, moveTimer: 0,
+      path: ['CAM 1A', 'CAM 1B', 'CAM 3A', 'CAM 3B', 1],
+    },
+    {
+      name: 'GLITCH', mesh: createAnimatronic(0x4a148c, 0x00ffff, 'GLITCH'),
+      aggression: 1, location: 'CAM 1A', pathIdx: 0, atDoor: false, doorHall: -1, moveTimer: 0,
+      path: ['CAM 1A', 'CAM 5', 'CAM 4', 'CAM 1B', 2],
+    },
+    {
+      name: 'SHADOW', mesh: createAnimatronic(0x1a1a2e, 0xff00ff, 'SHADOW'),
+      aggression: 2, location: 'CAM 1A', pathIdx: 0, atDoor: false, doorHall: -1, moveTimer: 0,
+      path: ['CAM 1A', 'CAM 5', 'CAM 4', 'CAM 1B', 3],
+    },
+  ];
+
+  // ---------- CAMERAS ----------
+  const cameras2D = {
+    'CAM 1A': { name: 'Show Stage' },
+    'CAM 1B': { name: 'Dining Area' },
+    'CAM 2A': { name: 'South Hall' },
+    'CAM 2B': { name: 'S. Hall Corner' },
+    'CAM 3A': { name: 'North Hall' },
+    'CAM 3B': { name: 'N. Hall Corner' },
+    'CAM 4':  { name: 'Supply Closet' },
+    'CAM 5':  { name: 'Backstage' },
+  };
+
+  // ---------- GAME STATE ----------
+  const state = {
+    mode: 'menu',
+    power: 100,
+    hour: 0,
+    hourTimer: 0,
+    viewIndex: 0,
+    targetView: 0,
+    currentYaw: 0,
+    targetYaw: 0,
+    mouseX: window.innerWidth / 2,
+    mouseY: window.innerHeight / 2,
+    flashlightOn: true,
+    cameraUp: false,
+    currentCam: 'CAM 1A',
+    staticNoise: 0,
+    edgeCooldown: false,
+    flickerTimer: 0,
+  };
+
+  // ---------- INPUT ----------
+  gameEl.addEventListener('mousemove', e => {
+    state.mouseX = e.clientX;
+    state.mouseY = e.clientY;
+  });
+
+  document.addEventListener('keydown', e => {
+    if (e.key === 'c' || e.key === 'C') toggleCamera();
+    if (e.key === 'f' || e.key === 'F') state.flashlightOn = !state.flashlightOn;
+  });
+
+  camBtn.addEventListener('click', toggleCamera);
+  startBtn.addEventListener('click', startGame);
+
+  function toggleCamera() {
+    if (state.mode !== 'office' && state.mode !== 'camera') return;
+    state.cameraUp = !state.cameraUp;
+    state.mode = state.cameraUp ? 'camera' : 'office';
+    state.staticNoise = 1;
+    camOverlay.style.display = state.cameraUp ? 'block' : 'none';
+    camBtn.textContent = state.cameraUp ? 'CLOSE MAP [C]' : 'CAMERAS [C]';
+  }
+
+  function startGame() {
+    overlay.classList.add('hidden');
+    state.mode = 'office';
+    state.power = 100;
+    state.hour = 0;
+    state.hourTimer = 0;
+    state.viewIndex = 0;
+    state.targetView = 0;
+    state.currentYaw = 0;
+    state.targetYaw = 0;
+    cameraRig.rotation.y = 0;
+    animatronics.forEach(a => {
+      a.location = 'CAM 1A';
+      a.pathIdx = 0;
+      a.atDoor = false;
+      a.doorHall = -1;
+      a.moveTimer = 300 + Math.random() * 300;
+      a.mesh.visible = false;
+    });
+  }
+
+  // ---------- UPDATE ----------
+  function update(dt) {
+    if (state.mode === 'menu' || state.mode === 'dead' || state.mode === 'win') return;
+
+    state.hourTimer += dt;
+    if (state.hourTimer > 90) {
+      state.hourTimer = 0;
+      state.hour++;
+      if (state.hour >= 6) {
+        state.mode = 'win';
+        showOverlay('6 AM', 'You survived the night.', true);
+        return;
+      }
+    }
+
+    let usage = 1;
+    if (state.flashlightOn && state.mode === 'office') usage += 1;
+    if (state.cameraUp) usage += 1;
+    state.power -= usage * dt * 0.08;
+    if (state.power <= 0) {
+      state.power = 0;
+      state.flashlightOn = false;
+      state.cameraUp = false;
+      state.mode = 'office';
+      camOverlay.style.display = 'none';
+      setTimeout(() => { if (state.mode === 'office') jumpscare(); }, 2500);
+    }
+
+    // View rotation with 1 second cooldown
+    if (state.mode === 'office') {
+      const W = window.innerWidth;
+      const edgeZone = W * 0.12;
+      if (state.mouseX < edgeZone && !state.edgeCooldown) {
+        state.targetView = (state.targetView - 1 + 4) % 4;
+        state.edgeCooldown = true;
+        setTimeout(() => state.edgeCooldown = false, 1000); // 1 second cooldown
+      } else if (state.mouseX > W - edgeZone && !state.edgeCooldown) {
+        state.targetView = (state.targetView + 1) % 4;
+        state.edgeCooldown = true;
+        setTimeout(() => state.edgeCooldown = false, 1000); // 1 second cooldown
+      }
+    }
+    state.viewIndex = state.targetView;
+    state.targetYaw = -state.targetView * (Math.PI / 2);
+    state.currentYaw += (state.targetYaw - state.currentYaw) * Math.min(1, dt * 5);
+    cameraRig.rotation.y = state.currentYaw;
+
+    updateFlashlightAim();
+
+    // Realistic flashlight with subtle flicker
+    state.flickerTimer += dt;
+    const flicker = state.flashlightOn ? (0.95 + Math.sin(state.flickerTimer * 15) * 0.05) : 0;
+    flashlight.visible = state.flashlightOn && state.mode === 'office';
+    flashlight.intensity = state.flashlightOn ? 3.5 * flicker : 0;
+    
+    // Volumetric cone visibility
+    lightCone.visible = state.flashlightOn && state.mode === 'office';
+    lightCone2.visible = state.flashlightOn && state.mode === 'office';
+    coneMaterial.opacity = 0.08 * flicker;
+    coneMaterial2.opacity = 0.04 * flicker;
+
+    fanBlades.rotation.z += dt * 8;
+
+    state.staticNoise *= 0.92;
+
+    // Animatronic AI
+    for (const a of animatronics) {
+      if (a.atDoor) {
+        const hallIdx = a.doorHall;
+        let hx = 0, hz = 0, hRot = 0;
+        if (hallIdx === 0) { hx = 0; hz = -halfRoom - 0.5; hRot = 0; }
+        else if (hallIdx === 1) { hx = 0; hz = halfRoom + 0.5; hRot = Math.PI; }
+        else if (hallIdx === 2) { hx = halfRoom + 0.5; hz = 0; hRot = -Math.PI/2; }
+        else { hx = -halfRoom - 0.5; hz = 0; hRot = Math.PI/2; }
+
+        a.mesh.position.set(hx, 0, hz);
+        a.mesh.rotation.y = hRot + Math.PI;
+        a.mesh.visible = true;
+
+        if (state.mode === 'office' && state.flashlightOn && state.viewIndex === hallIdx) {
+          const aimX = getFlashlightAimX();
+          const doorScreenX = getDoorScreenX(hallIdx);
+          if (Math.abs(aimX - doorScreenX) < window.innerWidth * 0.15) {
+            a.atDoor = false;
+            a.pathIdx = Math.max(0, a.pathIdx - 2);
+            a.location = a.path[a.pathIdx];
+            a.moveTimer = 400;
+            a.mesh.visible = false;
+          }
+        }
+
+        a.moveTimer -= dt;
+        if (a.moveTimer <= 0) {
+          if (state.viewIndex === hallIdx && state.mode === 'office') {
+            a.moveTimer = 60;
+          } else {
+            jumpscare();
+            return;
+          }
+        }
+        continue;
+      }
+
+      a.moveTimer -= dt;
+      if (a.moveTimer <= 0) {
+        const chance = (a.aggression + state.hour) / 20;
+        if (Math.random() < chance) {
+          a.pathIdx++;
+          if (a.pathIdx >= a.path.length) {
+            a.atDoor = true;
+            a.doorHall = a.path[a.path.length - 1];
+            a.moveTimer = 240;
+          } else {
+            a.location = a.path[a.pathIdx];
+          }
+        }
+        a.moveTimer = 200 + Math.random() * 300;
+      }
+
+      if (typeof a.location === 'number') {
+        const hallIdx = a.location;
+        const progress = 0.3 + (a.pathIdx / (a.path.length - 1)) * 0.5;
+        let hx = 0, hz = 0, hRot = 0;
+        if (hallIdx === 0) { hx = 0; hz = -halfRoom - progress * hallLength; hRot = 0; }
+        else if (hallIdx === 1) { hx = 0; hz = halfRoom + progress * hallLength; hRot = Math.PI; }
+        else if (hallIdx === 2) { hx = halfRoom + progress * hallLength; hz = 0; hRot = -Math.PI/2; }
+        else { hx = -halfRoom - progress * hallLength; hz = 0; hRot = Math.PI/2; }
+
+        a.mesh.position.set(hx, 0, hz);
+        a.mesh.rotation.y = hRot + Math.PI;
+        a.mesh.visible = true;
+      } else {
+        a.mesh.visible = false;
+      }
+    }
+  }
+
+  function updateFlashlightAim() {
+    const ndcX = (state.mouseX / window.innerWidth) * 2 - 1;
+    const ndcY = -(state.mouseY / window.innerHeight) * 2 + 1;
+
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+
+    const aimPoint = raycaster.ray.at(10, new THREE.Vector3());
+    const localAim = camera.worldToLocal(aimPoint.clone());
+    flashlightTarget.position.copy(localAim);
+  }
+
+  function getFlashlightAimX() {
+    return state.mouseX;
+  }
+
+  function getDoorScreenX(hallIdx) {
+    let hx = 0, hz = 0;
+    if (hallIdx === 0) { hx = 0; hz = -halfRoom - 0.5; }
+    else if (hallIdx === 1) { hx = 0; hz = halfRoom + 0.5; }
+    else if (hallIdx === 2) { hx = halfRoom + 0.5; hz = 0; }
+    else { hx = -halfRoom - 0.5; hz = 0; }
+
+    const v = new THREE.Vector3(hx, 1.3, hz);
+    v.project(camera);
+    return (v.x * 0.5 + 0.5) * window.innerWidth;
+  }
+
+  function jumpscare() {
+    state.mode = 'dead';
+    jumpCanvas.style.display = 'block';
+    let frame = 0;
+    const W = jumpCanvas.width, H = jumpCanvas.height;
+    const anim = setInterval(() => {
+      jctx.fillStyle = '#000';
+      jctx.fillRect(0, 0, W, H);
+      drawJumpscareFace(jctx, W/2, H/2, frame);
+      frame++;
+      if (frame > 40) {
+        clearInterval(anim);
+        setTimeout(() => {
+          jumpCanvas.style.display = 'none';
+          showOverlay('GAME OVER', 'They got you.', false);
+        }, 600);
+      }
+    }, 40);
+  }
+
+  function drawJumpscareFace(c, cx, cy, frame) {
+    c.save();
+    c.translate(cx, cy);
+    const scale = 1 + Math.sin(frame * 0.5) * 0.1;
+    c.scale(scale, scale);
+    c.translate(Math.sin(frame * 2) * 15, Math.cos(frame * 3) * 12);
+
+    c.fillStyle = '#2a1a0a';
+    c.beginPath();
+    c.arc(0, 0, Math.min(c.canvas.width, c.canvas.height) * 0.25, 0, Math.PI * 2);
+    c.fill();
+
+    c.fillStyle = '#ff0';
+    c.shadowColor = '#f00';
+    c.shadowBlur = 40;
+    const eyeR = Math.min(c.canvas.width, c.canvas.height) * 0.05;
+    c.beginPath();
+    c.arc(-eyeR * 2.5, -eyeR, eyeR, 0, Math.PI * 2);
+    c.arc(eyeR * 2.5, -eyeR, eyeR, 0, Math.PI * 2);
+    c.fill();
+
+    c.shadowBlur = 0;
+    c.fillStyle = '#000';
+    c.beginPath();
+    c.arc(-eyeR * 2.5, -eyeR, eyeR * 0.4, 0, Math.PI * 2);
+    c.arc(eyeR * 2.5, -eyeR, eyeR * 0.4, 0, Math.PI * 2);
+    c.fill();
+
+    c.fillStyle = '#000';
+    c.beginPath();
+    c.ellipse(0, eyeR * 2, eyeR * 3, eyeR * 2, 0, 0, Math.PI * 2);
+    c.fill();
+
+    c.fillStyle = '#ddd';
+    for (let i = 0; i < 8; i++) {
+      c.fillRect(-eyeR * 2.5 + i * eyeR * 0.7, eyeR * 1.2, eyeR * 0.4, eyeR * 0.8);
+      c.fillRect(-eyeR * 2.5 + i * eyeR * 0.7, eyeR * 2.5, eyeR * 0.4, eyeR * 0.8);
+    }
+    c.restore();
+  }
+
+  function showOverlay(title, msg, win) {
+    overlay.classList.remove('hidden');
+    overlay.querySelector('h1').textContent = title;
+    overlay.querySelector('h1').style.color = win ? '#8f8' : '#c00';
+    const ps = overlay.querySelectorAll('p');
+    ps[0].textContent = msg;
+    for (let i = 1; i < ps.length; i++) ps[i].textContent = '';
+    startBtn.textContent = 'TRY AGAIN';
+  }
+
+  // ---------- CAMERA OVERLAY ----------
+  function drawCameraOverlay() {
+    const W = camCanvas.width, H = camCanvas.height;
+    camCtx.fillStyle = '#000';
+    camCtx.fillRect(0, 0, W, H);
+
+    const cam = cameras2D[state.currentCam];
+    const g = camCtx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#1a1a1a');
+    g.addColorStop(1, '#050505');
+    camCtx.fillStyle = g;
+    camCtx.fillRect(40, 40, W - 80, H - 80);
+
+    drawRoomDecor(camCtx, state.currentCam, 40, 40, W - 80, H - 80);
+
+    for (const a of animatronics) {
+      if (a.location === state.currentCam && !a.atDoor) {
+        drawAnimatronicOnCam(camCtx, a, W/2, H * 0.55);
+      }
+    }
+
+    if (state.staticNoise > 0.05) {
+      camCtx.save();
+      camCtx.globalAlpha = state.staticNoise * 0.8;
+      for (let i = 0; i < 2000; i++) {
+        camCtx.fillStyle = Math.random() < 0.5 ? '#fff' : '#000';
+        camCtx.fillRect(Math.random() * W, Math.random() * H, 2, 2);
+      }
+      camCtx.restore();
+    }
+
+    camCtx.fillStyle = 'rgba(0, 40, 0, 0.15)';
+    camCtx.fillRect(0, 0, W, H);
+    camCtx.fillStyle = 'rgba(0,0,0,0.2)';
+    for (let y = 0; y < H; y += 2) camCtx.fillRect(0, y, W, 1);
+
+    camCtx.fillStyle = '#f00';
+    camCtx.beginPath();
+    camCtx.arc(70, 70, 8, 0, Math.PI * 2);
+    camCtx.fill();
+    camCtx.fillStyle = '#fff';
+    camCtx.font = 'bold 16px Courier New';
+    camCtx.fillText('REC', 85, 75);
+
+    camCtx.fillStyle = '#fff';
+    camCtx.font = 'bold 20px Courier New';
+    camCtx.fillText(state.currentCam + ' - ' + cam.name, 60, H - 40);
+
+    drawMap(camCtx, W, H);
+  }
+
+  function drawRoomDecor(c, camKey, x, y, w, h) {
+    c.save();
+    c.translate(x, y);
+    c.strokeStyle = '#222';
+    c.beginPath();
+    c.moveTo(0, h * 0.7);
+    c.lineTo(w, h * 0.7);
+    c.stroke();
+
+    if (camKey === 'CAM 1A') {
+      c.fillStyle = '#4a0a0a';
+      c.fillRect(0, 0, w * 0.15, h * 0.7);
+      c.fillRect(w * 0.85, 0, w * 0.15, h * 0.7);
+      c.fillStyle = '#3a2a1a';
+      c.fillRect(w * 0.15, h * 0.5, w * 0.7, h * 0.2);
+    } else if (camKey === 'CAM 1B') {
+      c.fillStyle = '#3a2a1a';
+      for (let i = 0; i < 3; i++) c.fillRect(w * 0.2 + i * w * 0.25, h * 0.5, 60, 40);
+    } else if (camKey.startsWith('CAM 2') || camKey.startsWith('CAM 3')) {
+      c.fillStyle = '#1a1a1a';
+      c.fillRect(w * 0.3, 0, w * 0.4, h * 0.7);
+      c.strokeStyle = '#333';
+      c.strokeRect(w * 0.3, 0, w * 0.4, h * 0.7);
+    } else if (camKey === 'CAM 4') {
+      c.fillStyle = '#3a2a1a';
+      for (let i = 0; i < 4; i++) c.fillRect(w * 0.1, h * 0.1 + i * h * 0.15, w * 0.8, 8);
+    } else if (camKey === 'CAM 5') {
+      c.fillStyle = '#2a2a2a';
+      c.fillRect(w * 0.2, h * 0.5, 80, 60);
+      c.fillRect(w * 0.6, h * 0.5, 80, 60);
+    }
+    c.restore();
+  }
+
+  function drawAnimatronicOnCam(c, a, cx, cy) {
+    c.save();
+    c.translate(cx, cy);
+    c.fillStyle = '#' + a.mesh.children[0].material.color.getHexString();
+    c.fillRect(-30, -30, 60, 100);
+    c.beginPath();
+    c.arc(0, -50, 30, 0, Math.PI * 2);
+    c.fill();
+    const eyeColor = '#' + a.mesh.children[1].material.color.getHexString();
+    c.fillStyle = eyeColor;
+    c.shadowColor = eyeColor;
+    c.shadowBlur = 10;
+    c.beginPath();
+    c.arc(-10, -55, 4, 0, Math.PI * 2);
+    c.arc(10, -55, 4, 0, Math.PI * 2);
+    c.fill();
+    c.shadowBlur = 0;
+    c.fillStyle = '#fff';
+    c.font = '12px Courier New';
+    c.textAlign = 'center';
+    c.fillText(a.name, 0, 90);
+    c.restore();
+  }
+
+  function drawMap(c, W, H) {
+    const mx = W - 280, my = 60;
+    c.save();
+    c.fillStyle = 'rgba(0,0,0,0.7)';
+    c.fillRect(mx, my, 260, 260);
+    c.strokeStyle = '#555';
+    c.strokeRect(mx, my, 260, 260);
+
+    c.fillStyle = '#aaa';
+    c.font = '12px Courier New';
+    c.fillText('MAP', mx + 110, my + 20);
+
+    const camKeys = Object.keys(cameras2D);
+    const positions = {
+      'CAM 1A': [0, 0], 'CAM 1B': [1, 0],
+      'CAM 2A': [0, 1], 'CAM 2B': [0, 2],
+      'CAM 3A': [2, 1], 'CAM 3B': [2, 2],
+      'CAM 4':  [1, 1], 'CAM 5':  [1, 2],
+    };
+
+    for (const key of camKeys) {
+      const [px, py] = positions[key];
+      const bx = mx + 20 + px * 85;
+      const by = my + 40 + py * 65;
+      const selected = state.currentCam === key;
+      c.fillStyle = selected ? '#c00' : '#333';
+      c.fillRect(bx, by, 75, 45);
+      c.strokeStyle = selected ? '#fff' : '#666';
+      c.strokeRect(bx, by, 75, 45);
+      c.fillStyle = '#fff';
+      c.font = '10px Courier New';
+      c.textAlign = 'left';
+      c.fillText(key, bx + 6, by + 18);
+      c.fillText(cameras2D[key].name.substring(0, 11), bx + 4, by + 34);
+
+      for (const a of animatronics) {
+        if (a.location === key && !a.atDoor) {
+          c.fillStyle = '#' + a.mesh.children[1].material.color.getHexString();
+          c.beginPath();
+          c.arc(bx + 65, by + 10, 4, 0, Math.PI * 2);
+          c.fill();
+        }
+      }
+    }
+
+    c.fillStyle = '#0f0';
+    c.fillRect(mx + 110, my + 200, 40, 30);
+    c.fillStyle = '#000';
+    c.font = 'bold 10px Courier New';
+    c.fillText('YOU', mx + 118, my + 220);
+
+    c.restore();
+  }
+
+  camCanvas.addEventListener('click', e => {
+    const r = camCanvas.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const y = e.clientY - r.top;
+    const W = camCanvas.width;
+    const mx = W - 280, my = 60;
+    const positions = {
+      'CAM 1A': [0, 0], 'CAM 1B': [1, 0],
+      'CAM 2A': [0, 1], 'CAM 2B': [0, 2],
+      'CAM 3A': [2, 1], 'CAM 3B': [2, 2],
+      'CAM 4':  [1, 1], 'CAM 5':  [1, 2],
+    };
+    for (const key of Object.keys(cameras2D)) {
+      const [px, py] = positions[key];
+      const bx = mx + 20 + px * 85;
+      const by = my + 40 + py * 65;
+      if (x >= bx && x <= bx + 75 && y >= by && y <= by + 45) {
+        state.currentCam = key;
+        state.staticNoise = 1;
+      }
+    }
+  });
+
+  // ---------- HUD ----------
+  function updateHUD() {
+    const hours = ['12 AM', '1 AM', '2 AM', '3 AM', '4 AM', '5 AM', '6 AM'];
+    timeEl.textContent = hours[state.hour] || '12 AM';
+    powerEl.textContent = 'Power: ' + Math.floor(state.power) + '%';
+    powerEl.style.color = state.power < 20 ? '#f44' : '#ddd';
+    let usage = 1;
+    if (state.flashlightOn && state.mode === 'office') usage++;
+    if (state.cameraUp) usage++;
+    usageEl.textContent = 'Usage: ' + '▮'.repeat(usage);
+    usageEl.style.color = usage > 2 ? '#f44' : '#8f8';
+    const viewNames = ['SOUTH', 'EAST', 'NORTH', 'WEST'];
+    viewIndEl.textContent = 'VIEW: ' + viewNames[state.viewIndex];
+  }
+
+  // ---------- MAIN LOOP ----------
+  let lastTime = performance.now();
+  function loop(now) {
+    const dt = Math.min((now - lastTime) / 1000, 0.1);
+    lastTime = now;
+
+    update(dt);
+
+    if (state.mode === 'camera') {
+      drawCameraOverlay();
+    }
+
+    renderer.render(scene, camera);
+    updateHUD();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
